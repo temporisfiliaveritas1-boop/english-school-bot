@@ -4,7 +4,8 @@ from datetime import datetime
 import logging
 import random
 from aiogram import Bot, Dispatcher, F
-from aiogram.types import Message, CallbackQuery, ChatMemberUpdated, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import (Message, CallbackQuery, ChatMemberUpdated, InlineKeyboardMarkup, InlineKeyboardButton,
+                           BotCommand, BotCommandScopeDefault, BotCommandScopeChat)
 from aiogram.filters import CommandStart, Command, ChatMemberUpdatedFilter, JOIN_TRANSITION, StateFilter
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.context import FSMContext
@@ -17,7 +18,8 @@ from config import FEEDBACK_THREAD_ID, SONG_QUIZ_THREAD_ID, BOOK_CLUB_THREAD_ID
 from keyboards import (
     main_menu_kb, main_menu_with_register_kb, back_kb,
     clubs_kb, club_detail_kb, confirm_kb, unregister_kb,
-    admin_menu_kb, cancel_kb, consent_kb, how_found_kb, feedback_kb
+    admin_menu_kb, cancel_kb, consent_kb, how_found_kb, feedback_kb,
+    bottom_kb, START_BTN, ADMIN_BTN
 )
 from messages import WELCOME_MSG, WELCOME_NEW_MSG, RULES_MSG, SCHEDULE_MSG, CONTACTS_MSG, REGISTER_START_MSG, SOCIALS_MSG
 from messages import FEEDBACK_MSG, LESSONS_MSG, LEVEL_TEST_MSG
@@ -185,19 +187,25 @@ class MessageColdLeads(StatesGroup):
 # ПЕРЕПИСКА ЧЕРЕЗ БОТА (пункт 1)
 # ══════════════════════════════════════════════
 
-async def forward_to_admins(message: Message):
+async def forward_to_admins(message: Message, question: str | None = None):
+    """Пересылает сообщение ученика всем админам: одна шапка + само сообщение."""
     user = message.from_user
+    if question:
+        title = f"🎯 Ответ на бесплатный фидбек\nВопрос: {question}\n\n"
+    else:
+        title = "💬 Сообщение боту\n\n"
     header = (
-        f"Message from {user.full_name} (@{user.username or 'no username'})\n"
+        f"{title}"
+        f"От: {user.full_name} (@{user.username or 'no username'})\n"
         f"ID: {user.id}\n"
-        f"Reply with: /reply_{user.id} your text\n\n"
+        f"Ответить: /reply_{user.id} ваш текст"
     )
     for admin_id in ADMIN_IDS:
         try:
             await bot.send_message(admin_id, header)
             await message.forward(admin_id)
         except Exception as e:
-            logger.error(f"Forward error: {e}")
+            logger.error(f"Forward error to {admin_id}: {e}")
 
 
 @dp.message(F.chat.type == "private", F.text.startswith("/reply_"))
@@ -238,6 +246,7 @@ async def new_member(event: ChatMemberUpdated):
         except Exception:
             pass
     try:
+        await bot.send_message(user.id, "👇", reply_markup=bottom_kb(user.id in ADMIN_IDS))
         await bot.send_message(user.id, WELCOME_NEW_MSG.format(name=user.first_name),
                                reply_markup=main_menu_with_register_kb())
     except Exception:
@@ -246,19 +255,41 @@ async def new_member(event: ChatMemberUpdated):
             parse_mode="HTML")
 
 
+async def send_welcome(message: Message):
+    """Главное меню студента (общая часть для /start и кнопки ▶️ Start)."""
+    user = message.from_user
+    db.add_student(user.id, user.username or "", user.full_name)
+    sheets.add_student(user.id, user.username or "", user.full_name)
+    if db.has_profile(user.id):
+        await message.answer(WELCOME_MSG.format(name=user.first_name), reply_markup=main_menu_kb())
+    else:
+        await message.answer(WELCOME_NEW_MSG.format(name=user.first_name), reply_markup=main_menu_with_register_kb())
+
+
 @dp.message(CommandStart())
-async def cmd_start(message: Message):
+async def cmd_start(message: Message, state: FSMContext):
     if message.chat.type != "private":
         bot_info = await bot.get_me()
         await message.reply(f"Hi! Write to me in private: @{bot_info.username}")
         return
-    db.add_student(message.from_user.id, message.from_user.username or "", message.from_user.full_name)
-    sheets.add_student(message.from_user.id, message.from_user.username or "", message.from_user.full_name)
-    has_profile = db.has_profile(message.from_user.id)
-    if has_profile:
-        await message.answer(WELCOME_MSG.format(name=message.from_user.first_name), reply_markup=main_menu_kb())
-    else:
-        await message.answer(WELCOME_NEW_MSG.format(name=message.from_user.first_name), reply_markup=main_menu_with_register_kb())
+    await state.clear()
+    # постоянные кнопки под полем ввода (Start, у админов ещё Admin)
+    await message.answer("👇", reply_markup=bottom_kb(message.from_user.id in ADMIN_IDS))
+    await send_welcome(message)
+
+
+@dp.message(F.chat.type == "private", F.text == START_BTN)
+async def start_button(message: Message, state: FSMContext):
+    await state.clear()
+    await send_welcome(message)
+
+
+@dp.message(F.chat.type == "private", F.text == ADMIN_BTN)
+async def admin_button(message: Message, state: FSMContext):
+    if message.from_user.id not in ADMIN_IDS:
+        return
+    await state.clear()
+    await message.answer("Admin panel:", reply_markup=admin_menu_kb())
 
 
 # ══════════════════════════════════════════════
@@ -271,25 +302,21 @@ async def cmd_start(message: Message):
 @dp.message(F.chat.type == "private", ~F.text.startswith("/"), StateFilter(None))
 async def handle_private_message(message: Message, state: FSMContext):
     user_id = message.from_user.id
-    if user_id in ADMIN_IDS:
+    question = pending_questions.pop(user_id, None)
+
+    # Обычные сообщения админов боту не пересылаем.
+    # Но ответ на «Бесплатный фидбек» пересылаем всегда - так админ может проверить, что всё работает.
+    if user_id in ADMIN_IDS and question is None:
         return
 
-    await forward_to_admins(message)
+    await forward_to_admins(message, question)
 
-    if user_id in pending_questions:
-        question = pending_questions.pop(user_id)
+    if question:
         await message.answer(
-            "Thank you! Your answer has been sent to the teacher.\n"
-            "You will receive feedback soon!"
+            "Спасибо! Твой ответ отправлен преподавателю 👩‍🏫\n"
+            "Скоро пришлём фидбек!\n\n"
+            "Thank you! Your answer has been sent to the teacher."
         )
-        for admin_id in ADMIN_IDS:
-            try:
-                await bot.send_message(admin_id,
-                    f"Student answer to practice question:\n\"{question}\"\n\n"
-                    f"From: {message.from_user.full_name} (@{message.from_user.username})\n"
-                    f"To reply: /reply_{user_id} your text")
-            except Exception:
-                pass
     else:
         await message.answer("Your message has been forwarded to the teacher. We will reply soon!")
 
@@ -320,7 +347,8 @@ async def show_schedule(callback: CallbackQuery):
 
 @dp.callback_query(F.data == "contacts")
 async def show_contacts(callback: CallbackQuery):
-    await callback.message.edit_text(CONTACTS_MSG, reply_markup=back_kb())
+    await callback.message.edit_text(CONTACTS_MSG, reply_markup=back_kb(),
+                                     parse_mode="HTML", disable_web_page_preview=True)
     await callback.answer()
 
 
@@ -656,6 +684,7 @@ async def admin_restore_confirm(message: Message, state: FSMContext):
 async def admin_panel(message: Message):
     if message.from_user.id not in ADMIN_IDS:
         return
+    await message.answer("👇", reply_markup=bottom_kb(is_admin=True))
     await message.answer("Admin panel:", reply_markup=admin_menu_kb())
 
 
@@ -1165,12 +1194,10 @@ async def send_weekly_report():
     if clubs_this_week:
         text += f"Speaking Clubs this week: {len(clubs_this_week)}\n\n"
         for club in clubs_this_week:
-            not_attended = db.get_not_attended(club["id"])
+            members = db.get_club_members(club["id"])
             text += f"Club: {club['date']} {club['time']} - {club['topic']}\nRegistered: {club['registered']}/{club['max_spots']}\n"
-            if not_attended:
-                text += f"Did not attend ({len(not_attended)}):\n"
-                for _, username, full_name in not_attended:
-                    text += f"  - {full_name} (@{username or 'no username'})\n"
+            for _, username, full_name in members:
+                text += f"  - {full_name} (@{username or 'no username'})\n"
             text += "\n"
     else:
         text += "No Speaking Clubs this week.\n\n"
@@ -1192,6 +1219,17 @@ async def main():
     scheduler = AsyncIOScheduler()
     scheduler.add_job(send_weekly_report, "cron", day_of_week="sun", hour=20, minute=0)
     scheduler.start()
+    # Кнопка «Меню» рядом с полем ввода: у всех /start, у админов ещё /admin
+    try:
+        await bot.set_my_commands([BotCommand(command="start", description="Главное меню")],
+                                  scope=BotCommandScopeDefault())
+        for admin_id in ADMIN_IDS:
+            await bot.set_my_commands(
+                [BotCommand(command="start", description="Главное меню"),
+                 BotCommand(command="admin", description="Админ-панель")],
+                scope=BotCommandScopeChat(chat_id=admin_id))
+    except Exception:
+        logger.exception("set_my_commands failed")
     logger.info("English School Bot started")
     await dp.start_polling(bot)
 

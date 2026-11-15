@@ -1,34 +1,44 @@
 # keyboards.py
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton
+
+
+# Тексты постоянных кнопок под полем ввода
+START_BTN = "▶️ Start"
+ADMIN_BTN = "⚙️ Admin"
+
+
+def bottom_kb(is_admin: bool = False) -> ReplyKeyboardMarkup:
+    """Постоянные кнопки под полем ввода: у всех Start, у админов ещё Admin."""
+    row = [KeyboardButton(text=START_BTN)]
+    if is_admin:
+        row.append(KeyboardButton(text=ADMIN_BTN))
+    return ReplyKeyboardMarkup(keyboard=[row], resize_keyboard=True, is_persistent=True)
+
+
+def _student_menu(with_register: bool) -> InlineKeyboardMarkup:
+    rows = []
+    if with_register:
+        rows.append([InlineKeyboardButton(text="✍️ Register as a student", callback_data="register_student")])
+    rows += [
+        [InlineKeyboardButton(text="📋 Rules", callback_data="rules"),
+         InlineKeyboardButton(text="📅 Schedule", callback_data="schedule")],
+        [InlineKeyboardButton(text="💳 Как стать участником?", callback_data="contacts")],
+        [InlineKeyboardButton(text="🎤 Записаться на разговорный клуб (по подписке)", callback_data="show_clubs")],
+        [InlineKeyboardButton(text="📝 My registrations", callback_data="my_clubs")],
+        [InlineKeyboardButton(text="🎯 БЕСПЛАТНЫЙ фидбек - проверь свой разговор", callback_data="random_question")],
+        [InlineKeyboardButton(text="🇬🇧 Тест на уровень", callback_data="level_test")],
+        [InlineKeyboardButton(text="👩‍🏫 Ищу преподавателя по английскому", callback_data="lessons")],
+        [InlineKeyboardButton(text="🌐 Our social media", callback_data="socials")],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def main_menu_kb() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="📋 Rules", callback_data="rules"),
-         InlineKeyboardButton(text="📅 Schedule", callback_data="schedule")],
-        [InlineKeyboardButton(text="🎤 Записаться на разговорный клуб (по подписке)", callback_data="show_clubs")],
-        [InlineKeyboardButton(text="📝 My registrations", callback_data="my_clubs")],
-        [InlineKeyboardButton(text="🎯 БЕСПЛАТНЫЙ фидбек - проверь свой разговор", callback_data="random_question")],
-        [InlineKeyboardButton(text="🇬🇧 Тест на уровень", callback_data="level_test")],
-        [InlineKeyboardButton(text="📚 Lessons", callback_data="lessons")],
-        [InlineKeyboardButton(text="🌐 Our social media", callback_data="socials")],
-        [InlineKeyboardButton(text="💬 Contact us", callback_data="contacts")],
-    ])
+    return _student_menu(with_register=False)
 
 
 def main_menu_with_register_kb() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="✍️ Register as a student", callback_data="register_student")],
-        [InlineKeyboardButton(text="📋 Rules", callback_data="rules"),
-         InlineKeyboardButton(text="📅 Schedule", callback_data="schedule")],
-        [InlineKeyboardButton(text="🎤 Записаться на разговорный клуб (по подписке)", callback_data="show_clubs")],
-        [InlineKeyboardButton(text="📝 My registrations", callback_data="my_clubs")],
-        [InlineKeyboardButton(text="🎯 БЕСПЛАТНЫЙ фидбек - проверь свой разговор", callback_data="random_question")],
-        [InlineKeyboardButton(text="🇬🇧 Тест на уровень", callback_data="level_test")],
-        [InlineKeyboardButton(text="📚 Lessons", callback_data="lessons")],
-        [InlineKeyboardButton(text="🌐 Our social media", callback_data="socials")],
-        [InlineKeyboardButton(text="💬 Contact us", callback_data="contacts")],
-    ])
+    return _student_menu(with_register=True)
 
 
 def feedback_kb() -> InlineKeyboardMarkup:
@@ -103,15 +113,12 @@ def admin_menu_kb() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="Create Speaking Club", callback_data="admin_create")],
         [InlineKeyboardButton(text="Clubs and participants", callback_data="admin_list")],
         [InlineKeyboardButton(text="Send reminders", callback_data="admin_notify")],
-        [InlineKeyboardButton(text="Mark attendance", callback_data="admin_attendance")],
         [InlineKeyboardButton(text="Cancel club", callback_data="admin_delete_club")],
         [InlineKeyboardButton(text="Close all clubs", callback_data="admin_close_clubs")],
         [InlineKeyboardButton(text="Student list", callback_data="admin_students")],
         [InlineKeyboardButton(text="Student profiles", callback_data="admin_profiles")],
         [InlineKeyboardButton(text="Broadcast to all", callback_data="admin_broadcast")],
         [InlineKeyboardButton(text="Message a student", callback_data="admin_message_student")],
-        [InlineKeyboardButton(text="Message a cohort", callback_data="admin_message_cohort")],
-        [InlineKeyboardButton(text="New weekly topic", callback_data="admin_weekly_topic")],
         [InlineKeyboardButton(text="Statistics", callback_data="admin_stats")],
         [InlineKeyboardButton(text="Weekly report", callback_data="admin_weekly_report")],
         [InlineKeyboardButton(text="Restore from Google Sheets", callback_data="admin_restore")],
