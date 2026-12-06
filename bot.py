@@ -736,8 +736,8 @@ async def get_meet_link(message: Message, state: FSMContext):
                 f"Topic: {data['topic']}\nLevel: {data['level']}\nSpots: 8\n\n"
                 f"Запись: напишите боту /start и нажмите «Записаться на разговорный клуб»!")
     await bot.send_message(GROUP_ID, announce, message_thread_id=SPEAKING_CLUB_THREAD_ID)
-    await bot.send_message(GROUP_ID, announce, message_thread_id=UPDATES_THREAD_ID)
-    await message.answer(f"Club created! Announcement sent.\nClub ID: {club_id}")
+    # В Announcements клубы больше не дублируем - там только важные объявления
+    await message.answer(f"Club created! Announcement sent to Speaking Club.\nClub ID: {club_id}")
 
 
 @dp.callback_query(F.data == "admin_list")
