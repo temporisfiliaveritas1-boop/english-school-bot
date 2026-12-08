@@ -119,6 +119,7 @@ def admin_menu_kb() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="Student profiles", callback_data="admin_profiles")],
         [InlineKeyboardButton(text="Broadcast to all", callback_data="admin_broadcast")],
         [InlineKeyboardButton(text="Message a student", callback_data="admin_message_student")],
+        [InlineKeyboardButton(text="🎧 Feedback answers (last 10)", callback_data="admin_feedback_answers")],
         [InlineKeyboardButton(text="Statistics", callback_data="admin_stats")],
         [InlineKeyboardButton(text="Weekly report", callback_data="admin_weekly_report")],
         [InlineKeyboardButton(text="Restore from Google Sheets", callback_data="admin_restore")],

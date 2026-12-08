@@ -4,7 +4,7 @@ from datetime import datetime
 import logging
 import random
 from aiogram import Bot, Dispatcher, F
-from aiogram.types import (Message, CallbackQuery, ChatMemberUpdated, InlineKeyboardMarkup, InlineKeyboardButton,
+from aiogram.types import (Message, CallbackQuery, BufferedInputFile, ChatMemberUpdated, InlineKeyboardMarkup, InlineKeyboardButton,
                            BotCommand, BotCommandScopeDefault, BotCommandScopeChat)
 from aiogram.filters import CommandStart, Command, ChatMemberUpdatedFilter, JOIN_TRANSITION, StateFilter
 from aiogram.fsm.storage.memory import MemoryStorage
@@ -187,8 +187,60 @@ class MessageColdLeads(StatesGroup):
 # ПЕРЕПИСКА ЧЕРЕЗ БОТА (пункт 1)
 # ══════════════════════════════════════════════
 
+def message_kind(message: Message) -> tuple[str, str | None]:
+    """Тип сообщения и file_id (для голосовых, кружков, аудио, фото, видео)."""
+    if message.voice:
+        return "voice", message.voice.file_id
+    if message.video_note:
+        return "video_note", message.video_note.file_id
+    if message.audio:
+        return "audio", message.audio.file_id
+    if message.video:
+        return "video", message.video.file_id
+    if message.photo:
+        return "photo", message.photo[-1].file_id
+    if message.document:
+        return "document", message.document.file_id
+    return "text", None
+
+
+async def send_as_file(chat_id: int, kind: str, file_id: str):
+    """Запасной путь: скачиваем голосовое/кружок и отправляем как обычный аудиофайл/видео.
+    Помогает, если у получателя в настройках Telegram запрещены голосовые сообщения."""
+    data = await bot.download(file_id)
+    raw = data.read()
+    if kind == "video_note":
+        await bot.send_video(chat_id, BufferedInputFile(raw, filename="video_note.mp4"))
+    else:
+        await bot.send_audio(chat_id, BufferedInputFile(raw, filename="voice.ogg"), title="Voice answer")
+
+
+async def send_saved(chat_id: int, kind: str, file_id: str | None, text: str | None):
+    """Отправляет сохранённое сообщение ученика по file_id."""
+    if kind in ("voice", "video_note"):
+        try:
+            if kind == "voice":
+                await bot.send_voice(chat_id, file_id)
+            else:
+                await bot.send_video_note(chat_id, file_id)
+        except Exception as e:
+            logger.error(f"send {kind} failed, sending as file: {e}")
+            await send_as_file(chat_id, kind, file_id)
+    elif kind == "audio":
+        await bot.send_audio(chat_id, file_id)
+    elif kind == "video":
+        await bot.send_video(chat_id, file_id)
+    elif kind == "photo":
+        await bot.send_photo(chat_id, file_id)
+    elif kind == "document":
+        await bot.send_document(chat_id, file_id)
+    else:
+        await bot.send_message(chat_id, text or "(пустое сообщение)")
+
+
 async def forward_to_admins(message: Message, question: str | None = None):
-    """Пересылает сообщение ученика всем админам: одна шапка + само сообщение."""
+    """Пересылает сообщение ученика всем админам: одна шапка + само сообщение.
+    Если переслать не получилось - копирует, а если и это не вышло - пишет админу об ошибке."""
     user = message.from_user
     if question:
         title = f"🎯 Ответ на бесплатный фидбек\nВопрос: {question}\n\n"
@@ -203,9 +255,31 @@ async def forward_to_admins(message: Message, question: str | None = None):
     for admin_id in ADMIN_IDS:
         try:
             await bot.send_message(admin_id, header)
-            await message.forward(admin_id)
         except Exception as e:
-            logger.error(f"Forward error to {admin_id}: {e}")
+            logger.error(f"Header error to {admin_id}: {e}")
+            continue
+        try:
+            await message.forward(admin_id)
+        except Exception as e1:
+            logger.error(f"Forward error to {admin_id}: {e1}")
+            try:
+                await message.copy_to(admin_id)
+            except Exception as e2:
+                logger.error(f"Copy error to {admin_id}: {e2}")
+                kind, file_id = message_kind(message)
+                if kind in ("voice", "video_note"):
+                    try:
+                        await send_as_file(admin_id, kind, file_id)
+                        continue
+                    except Exception as e3:
+                        logger.error(f"File fallback error to {admin_id}: {e3}")
+                        e2 = e3
+                try:
+                    await bot.send_message(admin_id,
+                        f"⚠️ Не удалось переслать сообщение: {e2}\n"
+                        f"Оно сохранено - откройте /admin → Feedback answers")
+                except Exception:
+                    pass
 
 
 @dp.message(F.chat.type == "private", F.text.startswith("/reply_"))
@@ -308,6 +382,14 @@ async def handle_private_message(message: Message, state: FSMContext):
     # Но ответ на «Бесплатный фидбек» пересылаем всегда - так админ может проверить, что всё работает.
     if user_id in ADMIN_IDS and question is None:
         return
+
+    # Сохраняем в базу, чтобы ответ можно было посмотреть ещё раз (/admin → Feedback answers)
+    kind, file_id = message_kind(message)
+    try:
+        db.add_feedback_answer(user_id, message.from_user.username or "", message.from_user.full_name,
+                               question, kind, message.text or message.caption, file_id)
+    except Exception:
+        logger.exception("Could not save feedback answer")
 
     await forward_to_admins(message, question)
 
@@ -1126,6 +1208,31 @@ async def send_long(message: Message, text: str, **kwargs):
         chunk += line + "\n"
     if chunk.strip():
         await message.answer(chunk, **kwargs)
+
+
+@dp.callback_query(F.data == "admin_feedback_answers")
+async def admin_feedback_answers(callback: CallbackQuery):
+    """Последние 10 сообщений учеников боту (голосовые, текст и т.д.), сначала новые."""
+    if callback.from_user.id not in ADMIN_IDS:
+        return
+    await callback.answer()
+    answers = db.get_feedback_answers(10)
+    if not answers:
+        await callback.message.answer("Пока нет сохранённых ответов.", reply_markup=admin_menu_kb())
+        return
+    chat_id = callback.from_user.id
+    for user_id, username, full_name, question, kind, text, file_id, created_at in answers:
+        when = datetime.fromisoformat(created_at).strftime("%d.%m %H:%M")
+        head = (f"{'🎯 Фидбек' if question else '💬 Сообщение'} | {when}\n"
+                f"От: {full_name} (@{username or 'no username'}) | /reply_{user_id}")
+        if question:
+            head += f"\nВопрос: {question}"
+        try:
+            await bot.send_message(chat_id, head)
+            await send_saved(chat_id, kind, file_id, text)
+        except Exception as e:
+            await bot.send_message(chat_id, f"⚠️ Не удалось показать сообщение: {e}")
+    await callback.message.answer("Это последние 10 сообщений.", reply_markup=admin_menu_kb())
 
 
 @dp.callback_query(F.data == "admin_cold_leads")

@@ -55,6 +55,10 @@ class Database:
                 conn.execute("ALTER TABLE registrations ADD COLUMN attended INTEGER DEFAULT 0")
             except Exception:
                 pass
+            conn.execute("""CREATE TABLE IF NOT EXISTS feedback_answers (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, username TEXT,
+                full_name TEXT, question TEXT, kind TEXT, text TEXT, file_id TEXT,
+                created_at TEXT)""")
             conn.execute("""CREATE TABLE IF NOT EXISTS topic_activity (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, username TEXT,
                 full_name TEXT, thread_id INTEGER, week_start TEXT, count INTEGER DEFAULT 1,
@@ -110,6 +114,20 @@ class Database:
             return conn.execute("""SELECT s.user_id, s.username, s.full_name, s.joined_at
                 FROM students s LEFT JOIN student_profiles p ON s.user_id = p.user_id
                 WHERE p.user_id IS NULL""").fetchall()
+
+    def add_feedback_answer(self, user_id, username, full_name, question, kind, text, file_id):
+        """Сохраняет сообщение ученика боту (ответ на фидбек или просто сообщение)."""
+        with self._conn() as conn:
+            conn.execute("""INSERT INTO feedback_answers
+                (user_id, username, full_name, question, kind, text, file_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (user_id, username, full_name, question, kind, text, file_id, datetime.now().isoformat()))
+
+    def get_feedback_answers(self, limit: int = 10):
+        """Последние сообщения учеников, сначала новые."""
+        with self._conn() as conn:
+            return conn.execute("""SELECT user_id, username, full_name, question, kind, text, file_id, created_at
+                FROM feedback_answers ORDER BY id DESC LIMIT ?""", (limit,)).fetchall()
 
     def get_cold_leads(self, min_days: int = 1, max_days: int = 14):
         """Холодные клиенты (без анкеты), зашедшие от min_days до max_days дней назад.
